@@ -1,6 +1,9 @@
 name: Build
 
 on:
+  push:
+    branches:
+      - ci/new-target
   workflow_dispatch:
 
 permissions:
@@ -75,9 +78,127 @@ jobs:
       - name: Build
         run: cmake --build build --parallel "$(nproc)"
 
+      - name: Verify
+        run: |
+          readelf -h build/libGNS_Wrapper.so | grep -E 'Class:|Machine:'
+          ldd build/libGNS_Wrapper.so
+          nm -D --defined-only build/libGNS_Wrapper.so
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: GNS_Wrapper-linux-x64
           path: build/libGNS_Wrapper.so
+          if-no-files-found: error
+
+  linux-arm64:
+    name: Linux arm64
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          submodules: true
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake perl
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DGNS_WRAPPER_BUILD_GNS=ON
+          -DGNS_WRAPPER_LINK_STATIC=ON
+
+      - name: Build
+        run: cmake --build build --parallel "$(nproc)"
+
+      - name: Verify
+        run: |
+          readelf -h build/libGNS_Wrapper.so | grep -E 'Class:|Machine:'
+          ldd build/libGNS_Wrapper.so
+          nm -D --defined-only build/libGNS_Wrapper.so
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: GNS_Wrapper-linux-arm64
+          path: build/libGNS_Wrapper.so
+          if-no-files-found: error
+
+  osx-arm64:
+    name: macOS arm64
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          submodules: true
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          -DGNS_WRAPPER_BUILD_GNS=ON
+          -DGNS_WRAPPER_LINK_STATIC=ON
+
+      - name: Build
+        run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+
+      - name: Verify
+        run: |
+          file build/libGNS_Wrapper.dylib
+          otool -L build/libGNS_Wrapper.dylib
+          nm -gU build/libGNS_Wrapper.dylib
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: GNS_Wrapper-osx-arm64
+          path: build/libGNS_Wrapper.dylib
+          if-no-files-found: error
+
+  osx-x64:
+    name: macOS x64
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          submodules: true
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES=x86_64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          -DGNS_WRAPPER_BUILD_GNS=ON
+          -DGNS_WRAPPER_LINK_STATIC=ON
+
+      - name: Build
+        run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+
+      - name: Verify
+        run: |
+          file build/libGNS_Wrapper.dylib
+          otool -L build/libGNS_Wrapper.dylib
+          nm -gU build/libGNS_Wrapper.dylib
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: GNS_Wrapper-osx-x64
+          path: build/libGNS_Wrapper.dylib
           if-no-files-found: error

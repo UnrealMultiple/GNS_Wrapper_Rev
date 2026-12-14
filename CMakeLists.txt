@@ -94,8 +94,8 @@ add_library( GNS_Wrapper SHARED
 )
 
 # The original Linux .so contains main() (DWARF: main.cpp @ 0xde40);
-# the Windows DLL does not.
-if( NOT WIN32 )
+# the Windows DLL and macOS dylib do not.
+if( UNIX AND NOT APPLE )
     target_sources( GNS_Wrapper PRIVATE
         PluginSource/LinuxProject/GNS_Wrapper/main.cpp )
 endif()
@@ -118,6 +118,15 @@ if( WIN32 )
             MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" )
         target_sources( GNS_Wrapper PRIVATE PluginSource/GNS_Wrapper.def )
     endif()
+elseif( APPLE )
+    set_target_properties( GNS_Wrapper PROPERTIES
+        BUILD_WITH_INSTALL_RPATH TRUE
+        INSTALL_RPATH "@loader_path"
+        INSTALL_NAME_DIR "@rpath"
+    )
+    target_link_options( GNS_Wrapper PRIVATE
+        "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/PluginSource/GNS_Wrapper.exp"
+    )
 else()
     # Original libGNS_Wrapper.so: RUNPATH $ORIGIN, BIND_NOW, no SONAME.
     set_target_properties( GNS_Wrapper PROPERTIES

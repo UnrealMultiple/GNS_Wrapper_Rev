@@ -21,6 +21,15 @@ endif()
 set( GNS_WRAPPER_DEPS_DIR "${CMAKE_BINARY_DIR}/deps"
      CACHE PATH "Install prefix for the bundled dependencies" )
 
+function( _gns_fail_with_log _msg _err_file )
+    if( EXISTS "${_err_file}" )
+        file( READ "${_err_file}" _err_contents )
+        message( FATAL_ERROR "${_msg}, see ${_err_file}:\n${_err_contents}" )
+    else()
+        message( FATAL_ERROR "${_msg}, see ${_err_file}" )
+    endif()
+endfunction()
+
 # ---------------------------------------------------------------------------
 # protobuf (CMake-based)
 # ---------------------------------------------------------------------------
@@ -65,6 +74,7 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
     set( _gns_pb_config_args
         -DCMAKE_BUILD_TYPE=Release
         "-DCMAKE_INSTALL_PREFIX=${GNS_WRAPPER_DEPS_DIR}"
+        -DCMAKE_INSTALL_LIBDIR=lib
         -DCMAKE_CXX_STANDARD=11
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5
         -Dprotobuf_BUILD_TESTS=OFF
@@ -78,6 +88,17 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
     else()
         list( APPEND _gns_pb_config_args -DCMAKE_POSITION_INDEPENDENT_CODE=ON )
     endif()
+    if( APPLE )
+        if( CMAKE_OSX_ARCHITECTURES )
+            list( APPEND _gns_pb_config_args "-DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}" )
+        endif()
+        if( CMAKE_OSX_DEPLOYMENT_TARGET )
+            list( APPEND _gns_pb_config_args "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}" )
+        endif()
+        if( CMAKE_OSX_SYSROOT )
+            list( APPEND _gns_pb_config_args "-DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}" )
+        endif()
+    endif()
 
     execute_process(
         COMMAND "${CMAKE_COMMAND}"
@@ -90,8 +111,8 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
         ERROR_FILE "${_gns_pb_build}/configure.log.err"
     )
     if( NOT _gns_pb_configure EQUAL 0 )
-        message( FATAL_ERROR "Configuring bundled protobuf failed, see "
-                             "${_gns_pb_build}/configure.log.err" )
+        _gns_fail_with_log( "Configuring bundled protobuf failed"
+                            "${_gns_pb_build}/configure.log.err" )
     endif()
 
     execute_process(
@@ -103,14 +124,16 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
         ERROR_FILE "${_gns_pb_build}/build.log.err"
     )
     if( NOT _gns_pb_build_result EQUAL 0 )
-        message( FATAL_ERROR "Building bundled protobuf failed, see "
-                             "${_gns_pb_build}/build.log.err" )
+        _gns_fail_with_log( "Building bundled protobuf failed"
+                            "${_gns_pb_build}/build.log.err" )
     endif()
 endif()
 
 set( Protobuf_INCLUDE_DIR "${GNS_WRAPPER_DEPS_DIR}/include"
      CACHE PATH "" FORCE )
 set( Protobuf_LIBRARY "${_gns_pb_library}" CACHE FILEPATH "" FORCE )
+set( Protobuf_LIBRARY_RELEASE "${_gns_pb_library}" CACHE FILEPATH "" FORCE )
+set( Protobuf_LIBRARY_DEBUG "${_gns_pb_library}" CACHE FILEPATH "" FORCE )
 set( Protobuf_PROTOC_EXECUTABLE "${_gns_protoc}" CACHE FILEPATH "" FORCE )
 set( Protobuf_USE_STATIC_LIBS ON CACHE BOOL "" FORCE )
 
@@ -134,32 +157,80 @@ if( GNS_WRAPPER_CRYPTO STREQUAL "OpenSSL" )
         message( STATUS "Building bundled OpenSSL..." )
         file( MAKE_DIRECTORY "${_gns_ssl_build}" )
 
-        execute_process(
-            COMMAND "${CMAKE_COMMAND}" -E chdir "${_gns_ssl_build}"
-                sh "${_gns_ssl_src}/config"
+        set( _gns_ssl_env_prefix )
+        if( APPLE )
+            if( CMAKE_OSX_ARCHITECTURES )
+                list( LENGTH CMAKE_OSX_ARCHITECTURES _gns_osx_arch_count )
+                if( NOT _gns_osx_arch_count EQUAL 1 )
+                    message( FATAL_ERROR
+                        "Bundled OpenSSL requires a single architecture in "
+                        "CMAKE_OSX_ARCHITECTURES (got: ${CMAKE_OSX_ARCHITECTURES})" )
+                endif()
+                set( _gns_osx_arch "${CMAKE_OSX_ARCHITECTURES}" )
+            else()
+                set( _gns_osx_arch "${CMAKE_SYSTEM_PROCESSOR}" )
+            endif()
+
+            if( _gns_osx_arch STREQUAL "arm64" OR _gns_osx_arch STREQUAL "aarch64" )
+                set( _gns_ssl_arch_target "darwin64-arm64-cc" )
+            elseif( _gns_osx_arch STREQUAL "x86_64" OR _gns_osx_arch STREQUAL "AMD64" )
+                set( _gns_ssl_arch_target "darwin64-x86_64-cc" )
+            else()
+                message( FATAL_ERROR
+                    "Unsupported macOS architecture for bundled OpenSSL: ${_gns_osx_arch}" )
+            endif()
+
+            set( _gns_ssl_configure_cmd
+                perl "${_gns_ssl_src}/Configure" "${_gns_ssl_arch_target}"
                 no-shared no-tests no-zlib
                 --prefix=${GNS_WRAPPER_DEPS_DIR}
                 --openssldir=${GNS_WRAPPER_DEPS_DIR}/ssl
+                --libdir=lib
+            )
+            if( CMAKE_OSX_DEPLOYMENT_TARGET )
+                list( APPEND _gns_ssl_configure_cmd
+                    "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" )
+            endif()
+            if( CMAKE_OSX_SYSROOT )
+                set( _gns_ssl_env_prefix
+                    "${CMAKE_COMMAND}" -E env "SDKROOT=${CMAKE_OSX_SYSROOT}" )
+            endif()
+        else()
+            # Ensure PIC so static archives can be linked into libGNS_Wrapper.so
+            # on architectures with strict shared-object relocation rules (e.g. aarch64).
+            set( _gns_ssl_configure_cmd
+                sh "${_gns_ssl_src}/config"
+                -fPIC no-shared no-tests no-zlib
+                --prefix=${GNS_WRAPPER_DEPS_DIR}
+                --openssldir=${GNS_WRAPPER_DEPS_DIR}/ssl
+                --libdir=lib
+            )
+        endif()
+
+        execute_process(
+            COMMAND ${_gns_ssl_env_prefix} ${_gns_ssl_configure_cmd}
+            WORKING_DIRECTORY "${_gns_ssl_build}"
             RESULT_VARIABLE _gns_ssl_configure
             OUTPUT_FILE "${_gns_ssl_build}/configure.log"
             ERROR_FILE "${_gns_ssl_build}/configure.log.err"
         )
         if( NOT _gns_ssl_configure EQUAL 0 )
-            message( FATAL_ERROR "Configuring bundled OpenSSL failed, see "
-                                 "${_gns_ssl_build}/configure.log.err" )
+            _gns_fail_with_log( "Configuring bundled OpenSSL failed"
+                                "${_gns_ssl_build}/configure.log.err" )
         endif()
 
         foreach( _gns_ssl_target build_libs install_dev )
             execute_process(
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_gns_ssl_build}"
+                COMMAND ${_gns_ssl_env_prefix}
                     make -j${_gns_cpu_count} ${_gns_ssl_target}
+                WORKING_DIRECTORY "${_gns_ssl_build}"
                 RESULT_VARIABLE _gns_ssl_result
                 OUTPUT_FILE "${_gns_ssl_build}/${_gns_ssl_target}.log"
                 ERROR_FILE "${_gns_ssl_build}/${_gns_ssl_target}.log.err"
             )
             if( NOT _gns_ssl_result EQUAL 0 )
-                message( FATAL_ERROR "OpenSSL target ${_gns_ssl_target} failed, see "
-                                     "${_gns_ssl_build}/${_gns_ssl_target}.log.err" )
+                _gns_fail_with_log( "OpenSSL target ${_gns_ssl_target} failed"
+                                    "${_gns_ssl_build}/${_gns_ssl_target}.log.err" )
             endif()
         endforeach()
     endif()
