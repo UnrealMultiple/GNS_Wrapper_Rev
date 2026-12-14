@@ -71,8 +71,14 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
         endif()
     endif()
 
+    if( CMAKE_BUILD_TYPE STREQUAL "MinSizeRel" )
+        set( _gns_pb_build_type MinSizeRel )
+    else()
+        set( _gns_pb_build_type Release )
+    endif()
+
     set( _gns_pb_config_args
-        -DCMAKE_BUILD_TYPE=Release
+        "-DCMAKE_BUILD_TYPE=${_gns_pb_build_type}"
         "-DCMAKE_INSTALL_PREFIX=${GNS_WRAPPER_DEPS_DIR}"
         -DCMAKE_INSTALL_LIBDIR=lib
         -DCMAKE_CXX_STANDARD=11
@@ -136,7 +142,7 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
 
     execute_process(
         COMMAND "${CMAKE_COMMAND}" --build "${_gns_pb_build}"
-                --config Release
+                --config ${_gns_pb_build_type}
                 --parallel ${_gns_cpu_count} --target install
         RESULT_VARIABLE _gns_pb_build_result
         OUTPUT_FILE "${_gns_pb_build}/build.log"
@@ -296,9 +302,11 @@ if( GNS_WRAPPER_CRYPTO STREQUAL "OpenSSL" )
     set( ENV{PKG_CONFIG_LIBDIR} "${GNS_WRAPPER_DEPS_DIR}/lib/pkgconfig" )
 endif()
 
-# Imported targets (OpenSSL::Crypto, protobuf::libprotobuf) add their include
-# directories with -isystem, which can lose to /usr/local/include on Intel
-# macOS (where Homebrew installs OpenSSL 3 / newer protobuf headers).  Force
-# the bundled deps headers first with -I so headers always match the bundled
-# static archives.
+# Imported targets (OpenSSL::Crypto, protobuf::libprotobuf) default to
+# -isystem / -external:I, which causes CMake to demote even a matching
+# include_directories(BEFORE ...) entry to a system include — losing to
+# /usr/local/include on Intel macOS (Homebrew OpenSSL 3 / protobuf headers).
+# Disable imported-system demotion and prepend the bundled headers with -I so
+# headers always match the bundled static archives.
+set( CMAKE_NO_SYSTEM_FROM_IMPORTED ON )
 include_directories( BEFORE "${GNS_WRAPPER_DEPS_DIR}/include" )

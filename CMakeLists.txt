@@ -118,8 +118,23 @@ if( GNS_WRAPPER_BUILD_GNS )
 
     add_subdirectory( ${GNS_ROOT} ${CMAKE_BINARY_DIR}/GameNetworkingSockets )
 
+    if( GNS_WRAPPER_BUNDLED_DEPS )
+        foreach( _gns_dep_tgt OpenSSL::Crypto OpenSSL::SSL protobuf::libprotobuf )
+            if( TARGET ${_gns_dep_tgt} )
+                set_property( TARGET ${_gns_dep_tgt} PROPERTY
+                    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "" )
+            endif()
+        endforeach()
+    endif()
+
     if( GNS_WRAPPER_LINK_STATIC )
         set( GNS_LINK_TARGET GameNetworkingSockets_s )
+        # Suppress STEAMNETWORKINGSOCKETS_FOREXPORT (__declspec(dllexport) /
+        # default visibility) on the static library so GNS's internal C API
+        # symbols do not leak into GNS_Wrapper's export table and can be
+        # dead-stripped by the linker.
+        target_compile_definitions( GameNetworkingSockets_s PUBLIC
+            STEAMNETWORKINGSOCKETS_STATIC_LINK )
     else()
         set( GNS_LINK_TARGET GameNetworkingSockets )
     endif()
