@@ -295,3 +295,10 @@ if( GNS_WRAPPER_CRYPTO STREQUAL "OpenSSL" )
     set( ENV{PKG_CONFIG_PATH} "${GNS_WRAPPER_DEPS_DIR}/lib/pkgconfig" )
     set( ENV{PKG_CONFIG_LIBDIR} "${GNS_WRAPPER_DEPS_DIR}/lib/pkgconfig" )
 endif()
+
+# Imported targets (OpenSSL::Crypto, protobuf::libprotobuf) add their include
+# directories with -isystem, which can lose to /usr/local/include on Intel
+# macOS (where Homebrew installs OpenSSL 3 / newer protobuf headers).  Force
+# the bundled deps headers first with -I so headers always match the bundled
+# static archives.
+include_directories( BEFORE "${GNS_WRAPPER_DEPS_DIR}/include" )
