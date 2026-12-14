@@ -79,8 +79,18 @@ if( CMAKE_CROSSCOMPILING )
                 list( APPEND _gns_pb_host_gen_args -G "${CMAKE_GENERATOR}" )
             endif()
 
+            # CMake exports the outer toolchain's CC/CXX into its own process
+            # environment during project(), so explicitly unset them here to
+            # ensure host protoc is built with the native host compiler.
+            set( _gns_host_env
+                "${CMAKE_COMMAND}" -E env
+                --unset=CC --unset=CXX
+                --unset=CFLAGS --unset=CXXFLAGS --unset=LDFLAGS
+                --unset=CMAKE_TOOLCHAIN_FILE
+            )
+
             execute_process(
-                COMMAND "${CMAKE_COMMAND}"
+                COMMAND ${_gns_host_env} "${CMAKE_COMMAND}"
                     -S "${_gns_pb_src}/cmake"
                     -B "${_gns_pb_host_build}"
                     ${_gns_pb_host_gen_args}
@@ -101,7 +111,7 @@ if( CMAKE_CROSSCOMPILING )
             endif()
 
             execute_process(
-                COMMAND "${CMAKE_COMMAND}" --build "${_gns_pb_host_build}"
+                COMMAND ${_gns_host_env} "${CMAKE_COMMAND}" --build "${_gns_pb_host_build}"
                         --config Release
                         --parallel ${_gns_cpu_count} --target protoc
                 RESULT_VARIABLE _gns_pb_host_build_result
@@ -112,6 +122,20 @@ if( CMAKE_CROSSCOMPILING )
                 _gns_fail_with_log( "Building host protoc failed"
                                     "${_gns_pb_host_build}/build.log.err" )
             endif()
+
+            execute_process(
+                COMMAND "${_gns_protoc}" --version
+                RESULT_VARIABLE _gns_pb_host_verify
+                OUTPUT_VARIABLE _gns_pb_host_version
+                ERROR_VARIABLE _gns_pb_host_verify_err
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+            )
+            if( NOT _gns_pb_host_verify EQUAL 0 )
+                message( FATAL_ERROR
+                    "Built host protoc (${_gns_protoc}) cannot execute on the host: "
+                    "${_gns_pb_host_verify_err}" )
+            endif()
+            message( STATUS "Built host protoc: ${_gns_pb_host_version}" )
         endif()
     endif()
     set( _gns_pb_need_build FALSE )
