@@ -38,9 +38,17 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DGNS_WRAPPER_BUILD_GNS=ON
           -DGNS_WRAPPER_LINK_STATIC=ON
+          -DGNS_WRAPPER_LTO=ON
+          -DGNS_WRAPPER_STRIP=ON
 
       - name: Build
         run: cmake --build build
+
+      - name: Verify
+        shell: cmd
+        run: |
+          dir build\GNS_Wrapper.dll
+          dumpbin /exports build\GNS_Wrapper.dll
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -74,12 +82,15 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DGNS_WRAPPER_BUILD_GNS=ON
           -DGNS_WRAPPER_LINK_STATIC=ON
+          -DGNS_WRAPPER_LTO=ON
+          -DGNS_WRAPPER_STRIP=ON
 
       - name: Build
         run: cmake --build build --parallel "$(nproc)"
 
       - name: Verify
         run: |
+          ls -lh build/libGNS_Wrapper.so
           readelf -h build/libGNS_Wrapper.so | grep -E 'Class:|Machine:'
           ldd build/libGNS_Wrapper.so
           nm -D --defined-only build/libGNS_Wrapper.so
@@ -114,12 +125,15 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DGNS_WRAPPER_BUILD_GNS=ON
           -DGNS_WRAPPER_LINK_STATIC=ON
+          -DGNS_WRAPPER_LTO=ON
+          -DGNS_WRAPPER_STRIP=ON
 
       - name: Build
         run: cmake --build build --parallel "$(nproc)"
 
       - name: Verify
         run: |
+          ls -lh build/libGNS_Wrapper.so
           readelf -h build/libGNS_Wrapper.so | grep -E 'Class:|Machine:'
           ldd build/libGNS_Wrapper.so
           nm -D --defined-only build/libGNS_Wrapper.so
@@ -150,15 +164,19 @@ jobs:
           -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           -DGNS_WRAPPER_BUILD_GNS=ON
           -DGNS_WRAPPER_LINK_STATIC=ON
+          -DGNS_WRAPPER_LTO=ON
+          -DGNS_WRAPPER_STRIP=ON
 
       - name: Build
         run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
 
       - name: Verify
         run: |
+          ls -lh build/libGNS_Wrapper.dylib
           file build/libGNS_Wrapper.dylib
           otool -L build/libGNS_Wrapper.dylib
           nm -gU build/libGNS_Wrapper.dylib
+          codesign -vv --strict build/libGNS_Wrapper.dylib
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -186,15 +204,19 @@ jobs:
           -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           -DGNS_WRAPPER_BUILD_GNS=ON
           -DGNS_WRAPPER_LINK_STATIC=ON
+          -DGNS_WRAPPER_LTO=ON
+          -DGNS_WRAPPER_STRIP=ON
 
       - name: Build
         run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
 
       - name: Verify
         run: |
+          ls -lh build/libGNS_Wrapper.dylib
           file build/libGNS_Wrapper.dylib
           otool -L build/libGNS_Wrapper.dylib
           nm -gU build/libGNS_Wrapper.dylib
+          codesign -vv --strict build/libGNS_Wrapper.dylib
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

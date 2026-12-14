@@ -99,6 +99,25 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
             list( APPEND _gns_pb_config_args "-DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}" )
         endif()
     endif()
+    if( GNS_WRAPPER_LTO )
+        list( APPEND _gns_pb_config_args
+            -DCMAKE_POLICY_DEFAULT_CMP0069=NEW
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON
+        )
+    endif()
+    if( GNS_WRAPPER_STRIP )
+        if( MSVC )
+            list( APPEND _gns_pb_config_args
+                "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS} /Gy /Gw"
+                "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS} /Gy /Gw"
+            )
+        elseif( UNIX AND NOT APPLE )
+            list( APPEND _gns_pb_config_args
+                "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS} -ffunction-sections -fdata-sections"
+                "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS} -ffunction-sections -fdata-sections"
+            )
+        endif()
+    endif()
 
     execute_process(
         COMMAND "${CMAKE_COMMAND}"
@@ -157,7 +176,7 @@ if( GNS_WRAPPER_CRYPTO STREQUAL "OpenSSL" )
         message( STATUS "Building bundled OpenSSL..." )
         file( MAKE_DIRECTORY "${_gns_ssl_build}" )
 
-        set( _gns_ssl_env_prefix )
+        set( _gns_ssl_env_vars )
         if( APPLE )
             if( CMAKE_OSX_ARCHITECTURES )
                 list( LENGTH CMAKE_OSX_ARCHITECTURES _gns_osx_arch_count )
@@ -191,9 +210,11 @@ if( GNS_WRAPPER_CRYPTO STREQUAL "OpenSSL" )
                 list( APPEND _gns_ssl_configure_cmd
                     "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" )
             endif()
+            if( GNS_WRAPPER_LTO )
+                list( APPEND _gns_ssl_configure_cmd "-flto=thin" )
+            endif()
             if( CMAKE_OSX_SYSROOT )
-                set( _gns_ssl_env_prefix
-                    "${CMAKE_COMMAND}" -E env "SDKROOT=${CMAKE_OSX_SYSROOT}" )
+                list( APPEND _gns_ssl_env_vars "SDKROOT=${CMAKE_OSX_SYSROOT}" )
             endif()
         else()
             # Ensure PIC so static archives can be linked into libGNS_Wrapper.so
@@ -205,6 +226,31 @@ if( GNS_WRAPPER_CRYPTO STREQUAL "OpenSSL" )
                 --openssldir=${GNS_WRAPPER_DEPS_DIR}/ssl
                 --libdir=lib
             )
+            if( GNS_WRAPPER_STRIP )
+                list( APPEND _gns_ssl_configure_cmd
+                    -ffunction-sections -fdata-sections )
+            endif()
+            if( GNS_WRAPPER_LTO )
+                if( CMAKE_C_COMPILER_ID STREQUAL "GNU" )
+                    # Fat LTO objects allow GNS's non-LTO check_symbol_exists() probes
+                    # to succeed while still giving full LTO on the final link.
+                    list( APPEND _gns_ssl_configure_cmd
+                        -flto=auto -ffat-lto-objects )
+                elseif( CMAKE_C_COMPILER_ID MATCHES "Clang" )
+                    list( APPEND _gns_ssl_configure_cmd -flto=thin )
+                endif()
+                if( CMAKE_C_COMPILER_AR )
+                    list( APPEND _gns_ssl_env_vars "AR=${CMAKE_C_COMPILER_AR}" )
+                endif()
+                if( CMAKE_C_COMPILER_RANLIB )
+                    list( APPEND _gns_ssl_env_vars "RANLIB=${CMAKE_C_COMPILER_RANLIB}" )
+                endif()
+            endif()
+        endif()
+
+        set( _gns_ssl_env_prefix )
+        if( _gns_ssl_env_vars )
+            set( _gns_ssl_env_prefix "${CMAKE_COMMAND}" -E env ${_gns_ssl_env_vars} )
         endif()
 
         execute_process(
