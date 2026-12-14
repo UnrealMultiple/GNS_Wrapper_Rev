@@ -106,14 +106,17 @@ extern "C" int GNS_ConnectionEvents( uint32 *eventBuffer, int maxEventSize )
         return 0;
 
     s_networkSockets->RunCallbacks();
-    if ( !eventBuffer || maxEventSize < 2 )
+
+    if ( !eventBuffer || maxEventSize < 2 || eventData.empty() )
         return 0;
 
-    const size_t pairs = std::min<size_t>( eventData.size() / 2, maxEventSize / 2 );
-    const auto end = eventData.begin() + pairs * 2;
-    std::copy( eventData.begin(), end, eventBuffer );
-    eventData.erase( eventData.begin(), end );
-    return static_cast<int>( pairs );
+    size_t count = std::min<size_t>( eventData.size(), maxEventSize );
+    count -= count % 2;
+
+    std::copy_n( eventData.begin(), count, eventBuffer );
+    eventData.erase( eventData.begin(), eventData.begin() + count );
+
+    return static_cast<int>( count / 2 );
 }
 
 static void OnListenerConnectionStatusChanged( SteamNetConnectionStatusChangedCallback_t *pInfo )
