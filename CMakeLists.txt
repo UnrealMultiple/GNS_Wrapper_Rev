@@ -69,7 +69,10 @@ endif()
 
 if( GNS_WRAPPER_STRIP AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug" )
     if( MSVC )
-        add_compile_options( $<$<NOT:$<CONFIG:Debug>>:/Gy;/Gw> )
+        add_compile_options(
+            "$<$<NOT:$<CONFIG:Debug>>:/Gy>"
+            "$<$<NOT:$<CONFIG:Debug>>:/Gw>"
+        )
     elseif( UNIX AND NOT APPLE )
         add_compile_options( -ffunction-sections -fdata-sections )
     endif()
@@ -162,7 +165,10 @@ if( WIN32 )
         target_sources( GNS_Wrapper PRIVATE PluginSource/GNS_Wrapper.def )
         if( GNS_WRAPPER_STRIP )
             target_link_options( GNS_Wrapper PRIVATE
-                $<$<NOT:$<CONFIG:Debug>>:/INCREMENTAL:NO;/OPT:REF;/OPT:ICF;/DEBUG:NONE>
+                "$<$<NOT:$<CONFIG:Debug>>:/INCREMENTAL:NO>"
+                "$<$<NOT:$<CONFIG:Debug>>:/OPT:REF>"
+                "$<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>"
+                "$<$<NOT:$<CONFIG:Debug>>:/DEBUG:NONE>"
             )
         endif()
     endif()
