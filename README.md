@@ -8,10 +8,15 @@ cd GNS_Wrapper_Rev
 git submodule update --init --depth 1
 ```
 
-## Linux (x64 / arm64)
+## Linux (x64 / arm64 / arm)
 
 ```sh
+# native (x64 / arm64)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGNS_WRAPPER_BUILD_GNS=ON -DGNS_WRAPPER_LINK_STATIC=ON
+cmake --build build -j
+
+# cross-compile 32-bit ARM (armhf, requires g++-arm-linux-gnueabihf)
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-linux-arm.cmake -DCMAKE_BUILD_TYPE=Release -DGNS_WRAPPER_BUILD_GNS=ON -DGNS_WRAPPER_LINK_STATIC=ON
 cmake --build build -j
 ```
 

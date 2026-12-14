@@ -222,6 +222,30 @@ else()
             "-Wl,--strip-all"
         )
     endif()
+
+    # 32-bit architectures (e.g. linux-arm) may require libatomic for 64-bit
+    # std::atomic operations used by GNS and protobuf.
+    include( CheckCXXSourceCompiles )
+    include( CMakePushCheckState )
+    cmake_push_check_state()
+    set( CMAKE_REQUIRED_FLAGS "-std=c++11" )
+    check_cxx_source_compiles( "
+        #include <atomic>
+        #include <cstdint>
+        int main() {
+            std::atomic<uint64_t> v(0);
+            uint64_t x = v.load();
+            v.store(x + 1);
+            v.fetch_add(1);
+            v.exchange(3);
+            v.compare_exchange_strong(x, 2);
+            return static_cast<int>(v.load());
+        }
+    " _gns_has_builtin_atomic64 )
+    cmake_pop_check_state()
+    if( NOT _gns_has_builtin_atomic64 )
+        target_link_libraries( GNS_Wrapper PRIVATE atomic )
+    endif()
 endif()
 
 if( GNS_WRAPPER_ORIGINAL_FLAGS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" )

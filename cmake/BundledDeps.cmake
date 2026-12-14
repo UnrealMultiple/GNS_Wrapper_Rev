@@ -21,6 +21,13 @@ endif()
 set( GNS_WRAPPER_DEPS_DIR "${CMAKE_BINARY_DIR}/deps"
      CACHE PATH "Install prefix for the bundled dependencies" )
 
+set( GNS_WRAPPER_HOST_PROTOC ""
+     CACHE FILEPATH "Prebuilt host protoc executable (optional when cross-compiling)" )
+
+if( CMAKE_CROSSCOMPILING )
+    list( APPEND CMAKE_FIND_ROOT_PATH "${GNS_WRAPPER_DEPS_DIR}" )
+endif()
+
 function( _gns_fail_with_log _msg _err_file )
     if( EXISTS "${_err_file}" )
         file( READ "${_err_file}" _err_contents )
@@ -53,7 +60,72 @@ if( NOT EXISTS "${_gns_pb_src}/cmake/CMakeLists.txt" )
         "third_party/protobuf is missing. Run: git submodule update --init" )
 endif()
 
-if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
+if( CMAKE_CROSSCOMPILING )
+    if( GNS_WRAPPER_HOST_PROTOC )
+        set( _gns_protoc "${GNS_WRAPPER_HOST_PROTOC}" )
+    else()
+        set( _gns_pb_host_build "${CMAKE_BINARY_DIR}/third_party/protobuf-host-build" )
+        set( _gns_protoc "${_gns_pb_host_build}/protoc" )
+        if( CMAKE_HOST_WIN32 )
+            set( _gns_protoc "${_gns_protoc}.exe" )
+        endif()
+
+        if( NOT EXISTS "${_gns_protoc}" )
+            message( STATUS "Building host protoc for cross-compilation..." )
+            file( MAKE_DIRECTORY "${_gns_pb_host_build}" )
+
+            set( _gns_pb_host_gen_args )
+            if( CMAKE_GENERATOR AND NOT CMAKE_GENERATOR MATCHES "Visual Studio|Xcode" )
+                list( APPEND _gns_pb_host_gen_args -G "${CMAKE_GENERATOR}" )
+            endif()
+
+            execute_process(
+                COMMAND "${CMAKE_COMMAND}"
+                    -S "${_gns_pb_src}/cmake"
+                    -B "${_gns_pb_host_build}"
+                    ${_gns_pb_host_gen_args}
+                    -DCMAKE_BUILD_TYPE=Release
+                    -DCMAKE_CXX_STANDARD=11
+                    -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+                    -Dprotobuf_BUILD_TESTS=OFF
+                    -Dprotobuf_BUILD_SHARED_LIBS=OFF
+                    -Dprotobuf_BUILD_EXAMPLES=OFF
+                    -Dprotobuf_WITH_ZLIB=OFF
+                RESULT_VARIABLE _gns_pb_host_configure
+                OUTPUT_FILE "${_gns_pb_host_build}/configure.log"
+                ERROR_FILE "${_gns_pb_host_build}/configure.log.err"
+            )
+            if( NOT _gns_pb_host_configure EQUAL 0 )
+                _gns_fail_with_log( "Configuring host protoc failed"
+                                    "${_gns_pb_host_build}/configure.log.err" )
+            endif()
+
+            execute_process(
+                COMMAND "${CMAKE_COMMAND}" --build "${_gns_pb_host_build}"
+                        --config Release
+                        --parallel ${_gns_cpu_count} --target protoc
+                RESULT_VARIABLE _gns_pb_host_build_result
+                OUTPUT_FILE "${_gns_pb_host_build}/build.log"
+                ERROR_FILE "${_gns_pb_host_build}/build.log.err"
+            )
+            if( NOT _gns_pb_host_build_result EQUAL 0 )
+                _gns_fail_with_log( "Building host protoc failed"
+                                    "${_gns_pb_host_build}/build.log.err" )
+            endif()
+        endif()
+    endif()
+    set( _gns_pb_need_build FALSE )
+    if( NOT EXISTS "${_gns_pb_library}" )
+        set( _gns_pb_need_build TRUE )
+    endif()
+else()
+    set( _gns_pb_need_build FALSE )
+    if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
+        set( _gns_pb_need_build TRUE )
+    endif()
+endif()
+
+if( _gns_pb_need_build )
     message( STATUS "Building bundled protobuf..." )
     file( MAKE_DIRECTORY "${_gns_pb_build}" )
 
@@ -88,6 +160,19 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
         -Dprotobuf_BUILD_EXAMPLES=OFF
         -Dprotobuf_WITH_ZLIB=OFF
     )
+    if( CMAKE_CROSSCOMPILING )
+        list( APPEND _gns_pb_config_args -Dprotobuf_BUILD_PROTOC_BINARIES=OFF )
+        if( CMAKE_TOOLCHAIN_FILE )
+            list( APPEND _gns_pb_config_args "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}" )
+        else()
+            list( APPEND _gns_pb_config_args
+                "-DCMAKE_SYSTEM_NAME=${CMAKE_SYSTEM_NAME}"
+                "-DCMAKE_SYSTEM_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}"
+                "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+                "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            )
+        endif()
+    endif()
     if( MSVC )
         # Keep the dependency on the same static CRT as GNS and the wrapper.
         list( APPEND _gns_pb_config_args -Dprotobuf_MSVC_STATIC_RUNTIME=ON )
@@ -223,15 +308,40 @@ if( GNS_WRAPPER_CRYPTO STREQUAL "OpenSSL" )
                 list( APPEND _gns_ssl_env_vars "SDKROOT=${CMAKE_OSX_SYSROOT}" )
             endif()
         else()
-            # Ensure PIC so static archives can be linked into libGNS_Wrapper.so
-            # on architectures with strict shared-object relocation rules (e.g. aarch64).
-            set( _gns_ssl_configure_cmd
-                sh "${_gns_ssl_src}/config"
-                -fPIC no-shared no-tests no-zlib
-                --prefix=${GNS_WRAPPER_DEPS_DIR}
-                --openssldir=${GNS_WRAPPER_DEPS_DIR}/ssl
-                --libdir=lib
-            )
+            if( CMAKE_CROSSCOMPILING )
+                if( CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$" )
+                    set( _gns_ssl_arch_target "linux-aarch64" )
+                elseif( CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" )
+                    set( _gns_ssl_arch_target "linux-armv4" )
+                elseif( CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" )
+                    set( _gns_ssl_arch_target "linux-x86_64" )
+                elseif( CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86|x86)$" )
+                    set( _gns_ssl_arch_target "linux-x86" )
+                else()
+                    message( FATAL_ERROR
+                        "Unsupported cross-compile Linux architecture for bundled OpenSSL: "
+                        "${CMAKE_SYSTEM_PROCESSOR}" )
+                endif()
+
+                set( _gns_ssl_configure_cmd
+                    perl "${_gns_ssl_src}/Configure" "${_gns_ssl_arch_target}"
+                    -fPIC no-shared no-tests no-zlib
+                    --prefix=${GNS_WRAPPER_DEPS_DIR}
+                    --openssldir=${GNS_WRAPPER_DEPS_DIR}/ssl
+                    --libdir=lib
+                )
+                list( APPEND _gns_ssl_env_vars "CC=${CMAKE_C_COMPILER}" )
+            else()
+                # Ensure PIC so static archives can be linked into libGNS_Wrapper.so
+                # on architectures with strict shared-object relocation rules (e.g. aarch64).
+                set( _gns_ssl_configure_cmd
+                    sh "${_gns_ssl_src}/config"
+                    -fPIC no-shared no-tests no-zlib
+                    --prefix=${GNS_WRAPPER_DEPS_DIR}
+                    --openssldir=${GNS_WRAPPER_DEPS_DIR}/ssl
+                    --libdir=lib
+                )
+            endif()
             if( GNS_WRAPPER_STRIP )
                 list( APPEND _gns_ssl_configure_cmd
                     -ffunction-sections -fdata-sections )
@@ -247,9 +357,20 @@ if( GNS_WRAPPER_CRYPTO STREQUAL "OpenSSL" )
                 endif()
                 if( CMAKE_C_COMPILER_AR )
                     list( APPEND _gns_ssl_env_vars "AR=${CMAKE_C_COMPILER_AR}" )
+                elseif( CMAKE_CROSSCOMPILING AND CMAKE_AR )
+                    list( APPEND _gns_ssl_env_vars "AR=${CMAKE_AR}" )
                 endif()
                 if( CMAKE_C_COMPILER_RANLIB )
                     list( APPEND _gns_ssl_env_vars "RANLIB=${CMAKE_C_COMPILER_RANLIB}" )
+                elseif( CMAKE_CROSSCOMPILING AND CMAKE_RANLIB )
+                    list( APPEND _gns_ssl_env_vars "RANLIB=${CMAKE_RANLIB}" )
+                endif()
+            elseif( CMAKE_CROSSCOMPILING )
+                if( CMAKE_AR )
+                    list( APPEND _gns_ssl_env_vars "AR=${CMAKE_AR}" )
+                endif()
+                if( CMAKE_RANLIB )
+                    list( APPEND _gns_ssl_env_vars "RANLIB=${CMAKE_RANLIB}" )
                 endif()
             endif()
         endif()
