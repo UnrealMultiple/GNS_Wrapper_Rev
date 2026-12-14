@@ -3,8 +3,10 @@ name: Build
 on:
   push:
     branches:
-      - ci/new-target
+      - main
+      - master
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -54,9 +56,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: GNS_Wrapper-windows-x64
-          path: |
-            build/GNS_Wrapper.dll
-            build/GNS_Wrapper.lib
+          path: build/GNS_Wrapper.dll
           if-no-files-found: error
 
   linux-x64:
