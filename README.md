@@ -8,10 +8,22 @@ cd GNS_Wrapper_Rev
 git submodule update --init --depth 1
 ```
 
-## Linux
+## Linux (x64 / arm64)
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGNS_WRAPPER_BUILD_GNS=ON -DGNS_WRAPPER_LINK_STATIC=ON
+cmake --build build -j
+```
+
+## macOS (arm64 / x64)
+
+```sh
+# arm64 (Apple Silicon)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DGNS_WRAPPER_BUILD_GNS=ON -DGNS_WRAPPER_LINK_STATIC=ON
+cmake --build build -j
+
+# x64 (Intel)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DGNS_WRAPPER_BUILD_GNS=ON -DGNS_WRAPPER_LINK_STATIC=ON
 cmake --build build -j
 ```
 

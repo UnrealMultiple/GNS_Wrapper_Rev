@@ -1,6 +1,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <vector>
 
 #include "steam/steamnetworkingsockets.h"
@@ -12,10 +13,8 @@ static std::vector<uint32> eventData;
 
 #ifdef _WIN32
 #define GNS_VSPRINTF( buffer, fmt, args ) vsprintf_s( buffer, sizeof(buffer), fmt, args )
-#define GNS_MEMCPY( dst, dstSize, src, srcSize ) memcpy_s( dst, dstSize, src, srcSize )
 #else
 #define GNS_VSPRINTF( buffer, fmt, args ) vsprintf( buffer, fmt, args )
-#define GNS_MEMCPY( dst, dstSize, src, srcSize ) memcpy( dst, src, srcSize )
 #endif
 
 // eventData holds { event, connection handle } pairs.
@@ -70,6 +69,7 @@ extern "C" void GNS_Shutdown()
         GameNetworkingSockets_Kill();
         s_networkSockets = nullptr;
     }
+    eventData.clear();
 }
 
 extern "C" uint32 GNS_Recieve( uint8 *transportBuffer, int &resultSize, int maxTransportSize )
@@ -77,22 +77,22 @@ extern "C" uint32 GNS_Recieve( uint8 *transportBuffer, int &resultSize, int maxT
     resultSize = 0;
 
     SteamNetworkingMessage_t *message = nullptr;
-    if ( !s_networkSockets )
+    if ( !s_networkSockets || !transportBuffer || maxTransportSize <= 0 )
         return 0;
 
     int nMessages = s_networkSockets->ReceiveMessagesOnPollGroup( s_pollGroup, &message, 1 );
 
     if ( nMessages <= 0 )
         return 0;
-    uint32 connection = message->m_conn;
-    if ( connection )
+    uint32 connection = 0;
+    const int size = message->m_cbSize;
+    if ( message->m_conn && size >= 0 && size <= maxTransportSize &&
+         ( size == 0 || message->m_pData ) )
     {
-        // The Linux build relied on the caller having sized the buffer; the
-        // Windows build used the secure CRT.  maxTransportSize is ignored on
-        // Linux in the original binary.
-        GNS_MEMCPY( transportBuffer, maxTransportSize, message->m_pData, message->m_cbSize );
-
-        resultSize = message->m_cbSize;
+        if ( size > 0 )
+            memcpy( transportBuffer, message->m_pData, size );
+        resultSize = size;
+        connection = message->m_conn;
     }
 
     message->Release();
@@ -102,20 +102,21 @@ extern "C" uint32 GNS_Recieve( uint8 *transportBuffer, int &resultSize, int maxT
 
 extern "C" int GNS_ConnectionEvents( uint32 *eventBuffer, int maxEventSize )
 {
+    if ( !s_networkSockets )
+        return 0;
+
     s_networkSockets->RunCallbacks();
 
-    int count = 0;
+    if ( !eventBuffer || maxEventSize < 2 || eventData.empty() )
+        return 0;
 
-    // maxEventSize is not checked in the original implementation.
-    for ( uint32 event : eventData )
-    {
-        eventBuffer[count] = event;
-        count++;
-    }
+    size_t count = std::min<size_t>( eventData.size(), maxEventSize );
+    count -= count % 2;
 
-    eventData.clear();
+    std::copy_n( eventData.begin(), count, eventBuffer );
+    eventData.erase( eventData.begin(), eventData.begin() + count );
 
-    return count / 2;
+    return static_cast<int>( count / 2 );
 }
 
 static void OnListenerConnectionStatusChanged( SteamNetConnectionStatusChangedCallback_t *pInfo )

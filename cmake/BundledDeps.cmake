@@ -21,6 +21,15 @@ endif()
 set( GNS_WRAPPER_DEPS_DIR "${CMAKE_BINARY_DIR}/deps"
      CACHE PATH "Install prefix for the bundled dependencies" )
 
+function( _gns_fail_with_log _msg _err_file )
+    if( EXISTS "${_err_file}" )
+        file( READ "${_err_file}" _err_contents )
+        message( FATAL_ERROR "${_msg}, see ${_err_file}:\n${_err_contents}" )
+    else()
+        message( FATAL_ERROR "${_msg}, see ${_err_file}" )
+    endif()
+endfunction()
+
 # ---------------------------------------------------------------------------
 # protobuf (CMake-based)
 # ---------------------------------------------------------------------------
@@ -62,9 +71,16 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
         endif()
     endif()
 
+    if( CMAKE_BUILD_TYPE STREQUAL "MinSizeRel" )
+        set( _gns_pb_build_type MinSizeRel )
+    else()
+        set( _gns_pb_build_type Release )
+    endif()
+
     set( _gns_pb_config_args
-        -DCMAKE_BUILD_TYPE=Release
+        "-DCMAKE_BUILD_TYPE=${_gns_pb_build_type}"
         "-DCMAKE_INSTALL_PREFIX=${GNS_WRAPPER_DEPS_DIR}"
+        -DCMAKE_INSTALL_LIBDIR=lib
         -DCMAKE_CXX_STANDARD=11
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5
         -Dprotobuf_BUILD_TESTS=OFF
@@ -78,6 +94,36 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
     else()
         list( APPEND _gns_pb_config_args -DCMAKE_POSITION_INDEPENDENT_CODE=ON )
     endif()
+    if( APPLE )
+        if( CMAKE_OSX_ARCHITECTURES )
+            list( APPEND _gns_pb_config_args "-DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}" )
+        endif()
+        if( CMAKE_OSX_DEPLOYMENT_TARGET )
+            list( APPEND _gns_pb_config_args "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}" )
+        endif()
+        if( CMAKE_OSX_SYSROOT )
+            list( APPEND _gns_pb_config_args "-DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}" )
+        endif()
+    endif()
+    if( GNS_WRAPPER_LTO )
+        list( APPEND _gns_pb_config_args
+            -DCMAKE_POLICY_DEFAULT_CMP0069=NEW
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON
+        )
+    endif()
+    if( GNS_WRAPPER_STRIP )
+        if( MSVC )
+            list( APPEND _gns_pb_config_args
+                "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS} /Gy /Gw"
+                "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS} /Gy /Gw"
+            )
+        elseif( UNIX AND NOT APPLE )
+            list( APPEND _gns_pb_config_args
+                "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS} -ffunction-sections -fdata-sections"
+                "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS} -ffunction-sections -fdata-sections"
+            )
+        endif()
+    endif()
 
     execute_process(
         COMMAND "${CMAKE_COMMAND}"
@@ -90,27 +136,29 @@ if( NOT EXISTS "${_gns_protoc}" OR NOT EXISTS "${_gns_pb_library}" )
         ERROR_FILE "${_gns_pb_build}/configure.log.err"
     )
     if( NOT _gns_pb_configure EQUAL 0 )
-        message( FATAL_ERROR "Configuring bundled protobuf failed, see "
-                             "${_gns_pb_build}/configure.log.err" )
+        _gns_fail_with_log( "Configuring bundled protobuf failed"
+                            "${_gns_pb_build}/configure.log.err" )
     endif()
 
     execute_process(
         COMMAND "${CMAKE_COMMAND}" --build "${_gns_pb_build}"
-                --config Release
+                --config ${_gns_pb_build_type}
                 --parallel ${_gns_cpu_count} --target install
         RESULT_VARIABLE _gns_pb_build_result
         OUTPUT_FILE "${_gns_pb_build}/build.log"
         ERROR_FILE "${_gns_pb_build}/build.log.err"
     )
     if( NOT _gns_pb_build_result EQUAL 0 )
-        message( FATAL_ERROR "Building bundled protobuf failed, see "
-                             "${_gns_pb_build}/build.log.err" )
+        _gns_fail_with_log( "Building bundled protobuf failed"
+                            "${_gns_pb_build}/build.log.err" )
     endif()
 endif()
 
 set( Protobuf_INCLUDE_DIR "${GNS_WRAPPER_DEPS_DIR}/include"
      CACHE PATH "" FORCE )
 set( Protobuf_LIBRARY "${_gns_pb_library}" CACHE FILEPATH "" FORCE )
+set( Protobuf_LIBRARY_RELEASE "${_gns_pb_library}" CACHE FILEPATH "" FORCE )
+set( Protobuf_LIBRARY_DEBUG "${_gns_pb_library}" CACHE FILEPATH "" FORCE )
 set( Protobuf_PROTOC_EXECUTABLE "${_gns_protoc}" CACHE FILEPATH "" FORCE )
 set( Protobuf_USE_STATIC_LIBS ON CACHE BOOL "" FORCE )
 
@@ -134,32 +182,107 @@ if( GNS_WRAPPER_CRYPTO STREQUAL "OpenSSL" )
         message( STATUS "Building bundled OpenSSL..." )
         file( MAKE_DIRECTORY "${_gns_ssl_build}" )
 
-        execute_process(
-            COMMAND "${CMAKE_COMMAND}" -E chdir "${_gns_ssl_build}"
-                sh "${_gns_ssl_src}/config"
+        set( _gns_ssl_env_vars )
+        if( APPLE )
+            if( CMAKE_OSX_ARCHITECTURES )
+                list( LENGTH CMAKE_OSX_ARCHITECTURES _gns_osx_arch_count )
+                if( NOT _gns_osx_arch_count EQUAL 1 )
+                    message( FATAL_ERROR
+                        "Bundled OpenSSL requires a single architecture in "
+                        "CMAKE_OSX_ARCHITECTURES (got: ${CMAKE_OSX_ARCHITECTURES})" )
+                endif()
+                set( _gns_osx_arch "${CMAKE_OSX_ARCHITECTURES}" )
+            else()
+                set( _gns_osx_arch "${CMAKE_SYSTEM_PROCESSOR}" )
+            endif()
+
+            if( _gns_osx_arch STREQUAL "arm64" OR _gns_osx_arch STREQUAL "aarch64" )
+                set( _gns_ssl_arch_target "darwin64-arm64-cc" )
+            elseif( _gns_osx_arch STREQUAL "x86_64" OR _gns_osx_arch STREQUAL "AMD64" )
+                set( _gns_ssl_arch_target "darwin64-x86_64-cc" )
+            else()
+                message( FATAL_ERROR
+                    "Unsupported macOS architecture for bundled OpenSSL: ${_gns_osx_arch}" )
+            endif()
+
+            set( _gns_ssl_configure_cmd
+                perl "${_gns_ssl_src}/Configure" "${_gns_ssl_arch_target}"
                 no-shared no-tests no-zlib
                 --prefix=${GNS_WRAPPER_DEPS_DIR}
                 --openssldir=${GNS_WRAPPER_DEPS_DIR}/ssl
+                --libdir=lib
+            )
+            if( CMAKE_OSX_DEPLOYMENT_TARGET )
+                list( APPEND _gns_ssl_configure_cmd
+                    "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" )
+            endif()
+            if( GNS_WRAPPER_LTO )
+                list( APPEND _gns_ssl_configure_cmd "-flto=thin" )
+            endif()
+            if( CMAKE_OSX_SYSROOT )
+                list( APPEND _gns_ssl_env_vars "SDKROOT=${CMAKE_OSX_SYSROOT}" )
+            endif()
+        else()
+            # Ensure PIC so static archives can be linked into libGNS_Wrapper.so
+            # on architectures with strict shared-object relocation rules (e.g. aarch64).
+            set( _gns_ssl_configure_cmd
+                sh "${_gns_ssl_src}/config"
+                -fPIC no-shared no-tests no-zlib
+                --prefix=${GNS_WRAPPER_DEPS_DIR}
+                --openssldir=${GNS_WRAPPER_DEPS_DIR}/ssl
+                --libdir=lib
+            )
+            if( GNS_WRAPPER_STRIP )
+                list( APPEND _gns_ssl_configure_cmd
+                    -ffunction-sections -fdata-sections )
+            endif()
+            if( GNS_WRAPPER_LTO )
+                if( CMAKE_C_COMPILER_ID STREQUAL "GNU" )
+                    # Fat LTO objects allow GNS's non-LTO check_symbol_exists() probes
+                    # to succeed while still giving full LTO on the final link.
+                    list( APPEND _gns_ssl_configure_cmd
+                        -flto=auto -ffat-lto-objects )
+                elseif( CMAKE_C_COMPILER_ID MATCHES "Clang" )
+                    list( APPEND _gns_ssl_configure_cmd -flto=thin )
+                endif()
+                if( CMAKE_C_COMPILER_AR )
+                    list( APPEND _gns_ssl_env_vars "AR=${CMAKE_C_COMPILER_AR}" )
+                endif()
+                if( CMAKE_C_COMPILER_RANLIB )
+                    list( APPEND _gns_ssl_env_vars "RANLIB=${CMAKE_C_COMPILER_RANLIB}" )
+                endif()
+            endif()
+        endif()
+
+        set( _gns_ssl_env_prefix )
+        if( _gns_ssl_env_vars )
+            set( _gns_ssl_env_prefix "${CMAKE_COMMAND}" -E env ${_gns_ssl_env_vars} )
+        endif()
+
+        execute_process(
+            COMMAND ${_gns_ssl_env_prefix} ${_gns_ssl_configure_cmd}
+            WORKING_DIRECTORY "${_gns_ssl_build}"
             RESULT_VARIABLE _gns_ssl_configure
             OUTPUT_FILE "${_gns_ssl_build}/configure.log"
             ERROR_FILE "${_gns_ssl_build}/configure.log.err"
         )
         if( NOT _gns_ssl_configure EQUAL 0 )
-            message( FATAL_ERROR "Configuring bundled OpenSSL failed, see "
-                                 "${_gns_ssl_build}/configure.log.err" )
+            _gns_fail_with_log( "Configuring bundled OpenSSL failed"
+                                "${_gns_ssl_build}/configure.log.err" )
         endif()
 
         foreach( _gns_ssl_target build_libs install_dev )
             execute_process(
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_gns_ssl_build}"
+                COMMAND ${_gns_ssl_env_prefix}
                     make -j${_gns_cpu_count} ${_gns_ssl_target}
+                WORKING_DIRECTORY "${_gns_ssl_build}"
                 RESULT_VARIABLE _gns_ssl_result
                 OUTPUT_FILE "${_gns_ssl_build}/${_gns_ssl_target}.log"
                 ERROR_FILE "${_gns_ssl_build}/${_gns_ssl_target}.log.err"
             )
             if( NOT _gns_ssl_result EQUAL 0 )
-                message( FATAL_ERROR "OpenSSL target ${_gns_ssl_target} failed, see "
-                                     "${_gns_ssl_build}/${_gns_ssl_target}.log.err" )
+                _gns_fail_with_log( "OpenSSL target ${_gns_ssl_target} failed"
+                                    "${_gns_ssl_build}/${_gns_ssl_target}.log.err" )
             endif()
         endforeach()
     endif()
@@ -178,3 +301,12 @@ if( GNS_WRAPPER_CRYPTO STREQUAL "OpenSSL" )
     set( ENV{PKG_CONFIG_PATH} "${GNS_WRAPPER_DEPS_DIR}/lib/pkgconfig" )
     set( ENV{PKG_CONFIG_LIBDIR} "${GNS_WRAPPER_DEPS_DIR}/lib/pkgconfig" )
 endif()
+
+# Imported targets (OpenSSL::Crypto, protobuf::libprotobuf) default to
+# -isystem / -external:I, which causes CMake to demote even a matching
+# include_directories(BEFORE ...) entry to a system include — losing to
+# /usr/local/include on Intel macOS (Homebrew OpenSSL 3 / protobuf headers).
+# Disable imported-system demotion and prepend the bundled headers with -I so
+# headers always match the bundled static archives.
+set( CMAKE_NO_SYSTEM_FROM_IMPORTED ON )
+include_directories( BEFORE "${GNS_WRAPPER_DEPS_DIR}/include" )

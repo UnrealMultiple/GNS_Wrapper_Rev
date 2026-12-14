@@ -27,6 +27,14 @@ option( GNS_WRAPPER_BUNDLED_DEPS
         "Build protobuf (and OpenSSL when selected) from the pinned third_party/ submodules"
         ON )
 
+option( GNS_WRAPPER_LTO
+        "Enable link-time optimization (IPO/LTO)"
+        ON )
+
+option( GNS_WRAPPER_STRIP
+        "Strip unneeded/debug symbols and enable dead-code elimination"
+        ON )
+
 # Windows static builds use the OS BCrypt primitives, so no OpenSSL is needed.
 # BCrypt also requires no imported DLL: the whole wrapper links statically.
 if( WIN32 )
@@ -36,6 +44,39 @@ else()
 endif()
 set( GNS_WRAPPER_CRYPTO "${_gns_default_crypto}" CACHE STRING
      "GNS crypto backend (BCrypt on Windows, OpenSSL elsewhere)" )
+
+# ---------------------------------------------------------------------------
+# LTO / dead-code elimination
+# ---------------------------------------------------------------------------
+
+if( GNS_WRAPPER_LTO )
+    include( CheckIPOSupported )
+    check_ipo_supported( RESULT _gns_ipo_supported OUTPUT _gns_ipo_error )
+    if( _gns_ipo_supported )
+        if( CMAKE_CONFIGURATION_TYPES )
+            set( CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON )
+            set( CMAKE_INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL ON )
+            set( CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON )
+        elseif( NOT CMAKE_BUILD_TYPE STREQUAL "Debug" )
+            set( CMAKE_INTERPROCEDURAL_OPTIMIZATION ON )
+        endif()
+    else()
+        message( WARNING
+            "GNS_WRAPPER_LTO requested but IPO is not supported: ${_gns_ipo_error}" )
+        set( GNS_WRAPPER_LTO OFF )
+    endif()
+endif()
+
+if( GNS_WRAPPER_STRIP AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug" )
+    if( MSVC )
+        add_compile_options(
+            "$<$<NOT:$<CONFIG:Debug>>:/Gy>"
+            "$<$<NOT:$<CONFIG:Debug>>:/Gw>"
+        )
+    elseif( UNIX AND NOT APPLE )
+        add_compile_options( -ffunction-sections -fdata-sections )
+    endif()
+endif()
 
 # ---------------------------------------------------------------------------
 # Build or find GNS
@@ -68,12 +109,32 @@ if( GNS_WRAPPER_BUILD_GNS )
     set( BUILD_EXAMPLES OFF CACHE BOOL "" FORCE )
     set( BUILD_TESTS    OFF CACHE BOOL "" FORCE )
     set( BUILD_TOOLS    OFF CACHE BOOL "" FORCE )
+    if( GNS_WRAPPER_LTO AND NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug" )
+        set( LTO ON CACHE BOOL "" FORCE )
+    else()
+        set( LTO OFF CACHE BOOL "" FORCE )
+    endif()
     set( CMAKE_POSITION_INDEPENDENT_CODE ON CACHE BOOL "" FORCE )
 
     add_subdirectory( ${GNS_ROOT} ${CMAKE_BINARY_DIR}/GameNetworkingSockets )
 
+    if( GNS_WRAPPER_BUNDLED_DEPS )
+        foreach( _gns_dep_tgt OpenSSL::Crypto OpenSSL::SSL protobuf::libprotobuf )
+            if( TARGET ${_gns_dep_tgt} )
+                set_property( TARGET ${_gns_dep_tgt} PROPERTY
+                    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "" )
+            endif()
+        endforeach()
+    endif()
+
     if( GNS_WRAPPER_LINK_STATIC )
         set( GNS_LINK_TARGET GameNetworkingSockets_s )
+        # Suppress STEAMNETWORKINGSOCKETS_FOREXPORT (__declspec(dllexport) /
+        # default visibility) on the static library so GNS's internal C API
+        # symbols do not leak into GNS_Wrapper's export table and can be
+        # dead-stripped by the linker.
+        target_compile_definitions( GameNetworkingSockets_s PUBLIC
+            STEAMNETWORKINGSOCKETS_STATIC_LINK )
     else()
         set( GNS_LINK_TARGET GameNetworkingSockets )
     endif()
@@ -94,8 +155,8 @@ add_library( GNS_Wrapper SHARED
 )
 
 # The original Linux .so contains main() (DWARF: main.cpp @ 0xde40);
-# the Windows DLL does not.
-if( NOT WIN32 )
+# the Windows DLL and macOS dylib do not.
+if( UNIX AND NOT APPLE )
     target_sources( GNS_Wrapper PRIVATE
         PluginSource/LinuxProject/GNS_Wrapper/main.cpp )
 endif()
@@ -117,6 +178,32 @@ if( WIN32 )
         set_property( TARGET GNS_Wrapper PROPERTY
             MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" )
         target_sources( GNS_Wrapper PRIVATE PluginSource/GNS_Wrapper.def )
+        if( GNS_WRAPPER_STRIP )
+            target_link_options( GNS_Wrapper PRIVATE
+                "$<$<NOT:$<CONFIG:Debug>>:/INCREMENTAL:NO>"
+                "$<$<NOT:$<CONFIG:Debug>>:/OPT:REF>"
+                "$<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>"
+                "$<$<NOT:$<CONFIG:Debug>>:/DEBUG:NONE>"
+            )
+        endif()
+    endif()
+elseif( APPLE )
+    set_target_properties( GNS_Wrapper PROPERTIES
+        BUILD_WITH_INSTALL_RPATH TRUE
+        INSTALL_RPATH "@loader_path"
+        INSTALL_NAME_DIR "@rpath"
+    )
+    target_link_options( GNS_Wrapper PRIVATE
+        "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/PluginSource/GNS_Wrapper.exp"
+    )
+    if( GNS_WRAPPER_STRIP AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug" )
+        target_link_options( GNS_Wrapper PRIVATE "-Wl,-dead_strip" )
+        add_custom_command( TARGET GNS_Wrapper POST_BUILD
+            COMMAND strip -x "$<TARGET_FILE:GNS_Wrapper>"
+            COMMAND codesign --force --sign - "$<TARGET_FILE:GNS_Wrapper>"
+            COMMENT "Stripping and ad-hoc signing libGNS_Wrapper.dylib"
+            VERBATIM
+        )
     endif()
 else()
     # Original libGNS_Wrapper.so: RUNPATH $ORIGIN, BIND_NOW, no SONAME.
@@ -129,6 +216,12 @@ else()
         "-Wl,-z,now"
         "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/PluginSource/GNS_Wrapper.map"
     )
+    if( GNS_WRAPPER_STRIP AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug" )
+        target_link_options( GNS_Wrapper PRIVATE
+            "-Wl,--gc-sections"
+            "-Wl,--strip-all"
+        )
+    endif()
 endif()
 
 if( GNS_WRAPPER_ORIGINAL_FLAGS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" )

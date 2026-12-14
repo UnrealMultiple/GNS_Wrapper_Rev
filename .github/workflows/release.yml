@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  release:
+    name: Create Release
+    needs: build
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: Package release assets
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist \
+            bundle/linux-arm64 \
+            bundle/linux-x64 \
+            bundle/osx-arm64 \
+            bundle/osx-x64 \
+            bundle/win-x64
+
+          cp artifacts/GNS_Wrapper-linux-arm64/libGNS_Wrapper.so  bundle/linux-arm64/libGNS_Wrapper.so
+          cp artifacts/GNS_Wrapper-linux-x64/libGNS_Wrapper.so    bundle/linux-x64/libGNS_Wrapper.so
+          cp artifacts/GNS_Wrapper-osx-arm64/libGNS_Wrapper.dylib bundle/osx-arm64/libGNS_Wrapper.dylib
+          cp artifacts/GNS_Wrapper-osx-x64/libGNS_Wrapper.dylib   bundle/osx-x64/libGNS_Wrapper.dylib
+          cp artifacts/GNS_Wrapper-windows-x64/GNS_Wrapper.dll    bundle/win-x64/GNS_Wrapper.dll
+
+          chmod 0755 \
+            bundle/linux-arm64/libGNS_Wrapper.so \
+            bundle/linux-x64/libGNS_Wrapper.so \
+            bundle/osx-arm64/libGNS_Wrapper.dylib \
+            bundle/osx-x64/libGNS_Wrapper.dylib
+
+          cp bundle/linux-arm64/libGNS_Wrapper.so  dist/GNS_Wrapper-linux-arm64.so
+          cp bundle/linux-x64/libGNS_Wrapper.so    dist/GNS_Wrapper-linux-x64.so
+          cp bundle/osx-arm64/libGNS_Wrapper.dylib dist/GNS_Wrapper-osx-arm64.dylib
+          cp bundle/osx-x64/libGNS_Wrapper.dylib   dist/GNS_Wrapper-osx-x64.dylib
+          cp bundle/win-x64/GNS_Wrapper.dll        dist/GNS_Wrapper-win-x64.dll
+
+          tar -czf dist/GNS_Wrapper-all.tar.gz -C bundle \
+            linux-arm64 linux-x64 osx-arm64 osx-x64 win-x64
+
+          ls -lh dist/
+          tar -tzf dist/GNS_Wrapper-all.tar.gz
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}" \
+            --title "${{ github.ref_name }}" \
+            --generate-notes \
+            dist/GNS_Wrapper-linux-arm64.so \
+            dist/GNS_Wrapper-linux-x64.so \
+            dist/GNS_Wrapper-osx-arm64.dylib \
+            dist/GNS_Wrapper-osx-x64.dylib \
+            dist/GNS_Wrapper-win-x64.dll \
+            dist/GNS_Wrapper-all.tar.gz

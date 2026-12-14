@@ -1,0 +1,12 @@
+_GNS_CloseListen
+_GNS_CloseSocket
+_GNS_Connect
+_GNS_ConnectString
+_GNS_ConnectionEvents
+_GNS_GetSocketAddress
+_GNS_Listen
+_GNS_ListenIPPort
+_GNS_Recieve
+_GNS_Shutdown
+_GNS_SocketSend
+_GNS_Startup
