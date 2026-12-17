@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>GNSWrapper.Native</id>
+    <version>$version$</version>
+    <authors>UnrealMultiple</authors>
+    <description>Native binaries for Terraria GNS_Wrapper, a C ABI wrapper for GameNetworkingSockets.</description>
+    <projectUrl>https://github.com/UnrealMultiple/GNS_Wrapper_Rev</projectUrl>
+    <repository type="git" url="https://github.com/UnrealMultiple/GNS_Wrapper_Rev.git" commit="$commit$" />
+    <license type="file">LICENSE.txt</license>
+    <readme>README.md</readme>
+    <tags>GameNetworkingSockets GNS native pinvoke Terraria</tags>
+  </metadata>
+  <files>
+    <file src="../bundle/win-x64/GNS_Wrapper.dll" target="runtimes/win-x64/native" />
+    <file src="../bundle/linux-x64/libGNS_Wrapper.so" target="runtimes/linux-x64/native" />
+    <file src="../bundle/linux-arm64/libGNS_Wrapper.so" target="runtimes/linux-arm64/native" />
+    <file src="../bundle/linux-arm/libGNS_Wrapper.so" target="runtimes/linux-arm/native" />
+    <file src="../bundle/osx-x64/libGNS_Wrapper.dylib" target="runtimes/osx-x64/native" />
+    <file src="../bundle/osx-arm64/libGNS_Wrapper.dylib" target="runtimes/osx-arm64/native" />
+    <file src="../bundle/LICENSE.txt" target="LICENSE.txt" />
+    <file src="../README.md" target="README.md" />
+  </files>
+</package>

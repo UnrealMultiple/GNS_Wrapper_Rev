@@ -43,4 +43,10 @@ cmake --build build
 
 ## Prebuilt binaries
 
-Checkout [GitHub Actions](https://github.com/UnrealMultiple/GNS_Wrapper_Rev/actions)
+Release builds are available on [GitHub Releases](https://github.com/UnrealMultiple/GNS_Wrapper_Rev/releases); CI builds from `master` are available on [GitHub Actions](https://github.com/UnrealMultiple/GNS_Wrapper_Rev/actions).
+
+## NuGet
+
+```sh
+dotnet add package GNSWrapper.Native
+```
